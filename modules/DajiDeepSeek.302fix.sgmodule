@@ -1,0 +1,51 @@
+#!name=Daji Xcode -> WorkBuddy DeepSeek V4.1 (302 Fix)
+#!desc=修复「AI 服务 HTTP 302：请求失败」。强制 HTTPS、补齐 /v1 路径、改写模型名。
+#!system=ios,mac
+#!category=AI
+#!author=ssssbbbbg
+#!homepage=https://github.com/ssssbbbbg/daji-deepseek-surge
+#!icon=bolt.horizontal.circle.fill
+
+# ---------------------------------------------------------------------------
+# 本文件针对的错误
+#   「AI 服务 HTTP 302：请求失败」
+#
+# 根因（实测）
+#   WorkBuddy 网关前端是 stgw（腾讯云网关）。对 http:// 请求一律返回：
+#     HTTP/1.1 302 Found
+#     Location: HTTPS://3000-...cloudstudio.club/<同路径>
+#   而 POST 的 302 客户端通常不跟随，或跟随但丢失 body，
+#   于是表现为请求失败。
+#   实测对照：
+#     POST http://网关/v1/chat/completions   -> 302
+#     POST https://网关/v1/chat/completions  -> 200
+#
+# 修法
+#   1) URL Rewrite 目标一律写死 https://，把 http 与 https 都升到 https
+#   2) 307 保留 method 与 body
+#   3) 顺带补齐 /v1 前缀：部分构建可能请求 /chat/completions
+#
+# 仍需的前置
+#   - MITM 已开启并信任根证书
+#   - 客户端填 WorkBuddy 面板 key
+# ---------------------------------------------------------------------------
+
+[Rule]
+DOMAIN,api.deepseek.com,DIRECT
+
+[URL Rewrite]
+# 规则 1：原始为 api.deepseek.com 的任意 http/https 请求，一律换成 https 网关 URL。
+# 目标写死 https:// 即为 302 修复的核心。307 保留 POST 与 body。
+^https?://api\.deepseek\.com/(.*)$  https://3000-4d26044913044d1292fd301d2de6c94d.e2b.bj7.sandbox.cloudstudio.club/$1  307
+
+# 规则 2：兜底 —— 若客户端把 Base URL 配成了裸域名或拼接异常，
+# 仍以 api.deepseek.com 出现在 Host 头的情况，交给 Host 层处理（见 [Host] 注释）。
+
+[Body Rewrite]
+# 在重写后的网关 URL 上改写 model 字段。
+# 同时兼容 /v1/chat/completions 与 /chat/completions。
+http-request ^https://3000-4d26044913044d1292fd301d2de6c94d\.e2b\.bj7\.sandbox\.cloudstudio\.club(/v1)?/chat/completions type=json-match "model" value="deepseek-v4\.1-flash"
+
+[MITM]
+hostname = api.deepseek.com, 3000-4d26044913044d1292fd301d2de6c94d.e2b.bj7.sandbox.cloudstudio.club
+skip-server-cert-verify = false

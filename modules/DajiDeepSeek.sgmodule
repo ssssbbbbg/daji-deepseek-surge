@@ -42,6 +42,9 @@ DOMAIN,api.deepseek.com,DIRECT
 
 [URL Rewrite]
 # 把整条请求重定向到网关域名，路径原样保留（网关路由在 /v1 下）。
+# 目标必须写死 https://：网关前端 stgw 对 http:// 请求返回 302 强制升级，
+# 而 POST 的 302 客户端不跟随（或跟随丢 body），表现为
+# 「AI 服务 HTTP 302：请求失败」。一次性升到 https 即可绕开。
 # 307 保留 POST 方法与 body，SSE 流式不受影响。
 ^https?://api\.deepseek\.com/(.*)$  https://3000-4d26044913044d1292fd301d2de6c94d.e2b.bj7.sandbox.cloudstudio.club/$1  307
 
