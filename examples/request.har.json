@@ -1,0 +1,50 @@
+{
+  "_note": "脱敏后的 Daji Xcode 请求样例。key 与 system prompt 已处理。",
+  "method": "POST",
+  "url": "https://api.deepseek.com/v1/chat/completions",
+  "headers": {
+    "Host": "api.deepseek.com",
+    "Content-Type": "application/json",
+    "User-Agent": "IPASigner/29 CFNetwork/3860.700.2 Darwin/25.6.0",
+    "Accept": "*/*",
+    "Authorization": "Bearer 860c351849f76fc84000fb5d9e630e39936c",
+    "authorization": "Bearer <WORKBUDDY_KEY>"
+  },
+  "body": {
+    "model": "deepseek-flash",
+    "thinking": {
+      "type": "disabled"
+    },
+    "stream": true,
+    "max_tokens": 8192,
+    "tool_choice": "auto",
+    "messages_summary": [
+      {
+        "role": "system",
+        "content_len": 3834
+      },
+      {
+        "role": "user",
+        "content_len": 6
+      }
+    ],
+    "tool_names": [
+      "get_current_time",
+      "web_search",
+      "read_url",
+      "create_app_workspace",
+      "get_app_state",
+      "navigate_app",
+      "get_console_catalog",
+      "execute_console_operation",
+      "integrate_project_verification",
+      "list_app_files",
+      "read_app_file",
+      "write_app_file",
+      "move_app_file",
+      "get_app_actions",
+      "execute_app_action"
+    ],
+    "full_body_note": "完整 body 见 daji-xcode-request.full.json（system prompt 已替换为占位符）"
+  }
+}

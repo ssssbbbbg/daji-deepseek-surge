@@ -1,0 +1,6 @@
+{
+  "_comment": "Surge [Body Rewrite] 用的 json-match 目标，命中后生效的规则见 modules/",
+  "from_model": "deepseek-flash",
+  "to_model": "deepseek-v4.1-flash",
+  "gateway": "https://3000-4d26044913044d1292fd301d2de6c94d.e2b.bj7.sandbox.cloudstudio.club"
+}

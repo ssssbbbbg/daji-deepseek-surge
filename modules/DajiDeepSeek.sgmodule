@@ -1,0 +1,47 @@
+#!name=Daji Xcode -> WorkBuddy DeepSeek V4.1
+#!desc=把 api.deepseek.com 劫持到 WorkBuddy 兼容网关，并把模型名 deepseek-flash 改写为 deepseek-v4.1-flash。适用于 Daji Xcode 等把官方域名与模型 ID 写死的客户端。
+#!system=ios,mac
+#!category=AI
+#!author=ssssbbbbg
+#!homepage=https://github.com/ssssbbbbg/daji-deepseek-surge
+#!icon=bolt.horizontal.circle.fill
+
+# ---------------------------------------------------------------------------
+# 背景
+#   Daji Xcode 这类客户端把 Base URL 写死为 https://api.deepseek.com，
+#   模型名写死为 deepseek-flash / deepseek-chat，用户侧无法修改。
+#   本模块在 Surge 层完成两件事：
+#     1) 域名接管：api.deepseek.com -> WorkBuddy 网关
+#     2) 模型改写：deepseek-flash -> deepseek-v4.1-flash（网关白名单内的 ID）
+#
+# 前置条件
+#   - Surge 已开启 MITM 并安装/信任根证书（Body Rewrite 需要解 HTTPS）
+#   - 客户端里填的 API Key，必须是 WorkBuddy 面板发放的 key，
+#     而不是 DeepSeek 官方 key（网关不认官方 key）
+#
+# 使用
+#   1. Surge -> 模块 -> 安装此文件（或从 URL 安装）
+#   2. 确认 MITM 开关打开，hostname 列表包含 api.deepseek.com
+#   3. 打开 Daji Xcode 发一条消息验证
+# ---------------------------------------------------------------------------
+
+[Rule]
+# 需要确认 api.deepseek.com 的流量进入 Surge 处理。
+# 若你使用的是「规则模式」，DNS 会被 [Host] 接管，无需额外规则。
+# 若使用「全局代理」模式，本行可保留亦可删除。
+DOMAIN,api.deepseek.com,DIRECT
+
+[Host]
+# 核心：DNS 层把官方域名指向 WorkBuddy 网关
+api.deepseek.com = 3000-4d26044913044d1292fd301d2de6c94d.e2b.bj7.sandbox.cloudstudio.club
+
+[Body Rewrite]
+# 把请求 JSON 里的 model 字段强制替换为网关白名单内的 ID。
+# type=json-match 需要 Surge iOS 5.x / Mac 5.x 及以上版本。
+# 如果你的 Surge 版本不支持该语法，请改用 DajiDeepSeek.legacy.sgmodule（脚本版）。
+# 同时兼容 /v1/chat/completions 与 /chat/completions 两种路径。
+http-request ^https?://api\.deepseek\.com(/v1)?/chat/completions type=json-match "model" value="deepseek-v4\.1-flash"
+
+[MITM]
+hostname = api.deepseek.com
+skip-server-cert-verify = true

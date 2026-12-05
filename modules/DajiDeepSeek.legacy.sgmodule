@@ -1,0 +1,37 @@
+#!name=Daji Xcode -> WorkBuddy DeepSeek V4.1 (Script)
+#!desc=脚本版：兼容不支持 body-rewrite type=json-match 的旧版 Surge。域名接管 + 模型名改写由 JS 脚本完成。
+#!system=ios,mac
+#!category=AI
+#!author=ssssbbbbg
+#!homepage=https://github.com/ssssbbbbg/daji-deepseek-surge
+#!icon=bolt.horizontal.circle.fill
+
+# ---------------------------------------------------------------------------
+# 与 DajiDeepSeek.sgmodule 的区别
+#   - 用 [Script] http-request 代替 [Body Rewrite]
+#   - 脚本更可控：可改写 model、清理 thinking 字段、保留 stream 与 tool_calls
+#   - 适合 Surge 5.0 以下版本，或需要更复杂处理后端的场景
+#
+# 脚本地址说明
+#   下面的 script-path 指向本仓库 raw 地址。若你的网络访问 raw.githubusercontent.com
+#   不稳定，请下载 daji-model-rewrite.js 到 Surge 脚本目录，然后把 script-path
+#   改成相对路径 daji-model-rewrite.js
+# ---------------------------------------------------------------------------
+
+[Rule]
+DOMAIN,api.deepseek.com,DIRECT
+
+[Host]
+api.deepseek.com = 3000-4d26044913044d1292fd301d2de6c94d.e2b.bj7.sandbox.cloudstudio.club
+
+[Script]
+# 请求阶段：改写 model / 规范化 body
+http-request ^https?://api\.deepseek\.com(/v1)?/chat/completions script-path=https://raw.githubusercontent.com/ssssbbbbg/daji-deepseek-surge/main/scripts/daji-model-rewrite.js requires-body=1 binary-mode=0 max-size=10485760
+
+# 可选：响应阶段修正 SSE 中的 model 字段，避免客户端校验 model 名不匹配。
+# 若客户端不校验响应 model，可以注释掉下面这一行。
+http-response ^https?://api\.deepseek\.com(/v1)?/chat/completions script-path=https://raw.githubusercontent.com/ssssbbbbg/daji-deepseek-surge/main/scripts/daji-response-model-fix.js requires-body=1 binary-mode=1 max-size=20971520
+
+[MITM]
+hostname = api.deepseek.com
+skip-server-cert-verify = true
