@@ -1,5 +1,5 @@
 #!name=Daji Xcode -> WorkBuddy DeepSeek V4.1
-#!desc=把 api.deepseek.com 劫持到 WorkBuddy 兼容网关，并把模型名 deepseek-flash 改写为 deepseek-v4.1-flash。适用于 Daji Xcode 等把官方域名与模型 ID 写死的客户端。
+#!desc=把 api.deepseek.com 通过 URL Rewrite 转发到 WorkBuddy 兼容网关（保留正确 SNI），并把模型名 deepseek-flash 改写为 deepseek-v4.1-flash。
 #!system=ios,mac
 #!category=AI
 #!author=ssssbbbbg
@@ -9,39 +9,47 @@
 # ---------------------------------------------------------------------------
 # 背景
 #   Daji Xcode 这类客户端把 Base URL 写死为 https://api.deepseek.com，
-#   模型名写死为 deepseek-flash / deepseek-chat，用户侧无法修改。
+#   模型名写死为 deepseek-flash，用户侧无法修改。
 #   本模块在 Surge 层完成两件事：
-#     1) 域名接管：api.deepseek.com -> WorkBuddy 网关
+#     1) 转发：api.deepseek.com -> WorkBuddy 网关
 #     2) 模型改写：deepseek-flash -> deepseek-v4.1-flash（网关白名单内的 ID）
 #
+# 为什么必须用 URL Rewrite 而不是 [Host]
+#   WorkBuddy 网关位于腾讯云 CDN 之后，CDN 依据 TLS SNI 选择站点证书。
+#   [Host] 只改变 DNS 解析结果，Surge 仍用 api.deepseek.com 作为 SNI 握手，
+#   网关 CDN 不认识该 SNI，回落到 *.cdn.myqcloud.com 证书，域名不匹配，
+#   客户端报 "A TLS error caused the secure connection to fail"。
+#
+#   实测对比：
+#     SNI = 网关域名          -> HTTP 200，证书 CN=cloudstudio.club
+#     SNI = api.deepseek.com  -> 证书 CN=*.cdn.myqcloud.com，校验失败
+#
+#   [URL Rewrite] 会把整条请求换成目标 URL，Surge 随后以目标域名
+#   重新建立一条全新的 TLS 连接，SNI 正确、证书匹配。
+#
 # 前置条件
-#   - Surge 已开启 MITM 并安装/信任根证书（Body Rewrite 需要解 HTTPS）
-#   - 客户端里填的 API Key，必须是 WorkBuddy 面板发放的 key，
-#     而不是 DeepSeek 官方 key（网关不认官方 key）
+#   - Surge 已开启 MITM 并安装/信任根证书
+#   - 客户端里填的 API Key 来自 WorkBuddy 面板，不是 DeepSeek 官方 key
 #
 # 使用
-#   1. Surge -> 模块 -> 安装此文件（或从 URL 安装）
+#   1. Surge -> 模块 -> 从 URL 安装本文件
 #   2. 确认 MITM 开关打开，hostname 列表包含 api.deepseek.com
 #   3. 打开 Daji Xcode 发一条消息验证
 # ---------------------------------------------------------------------------
 
 [Rule]
-# 需要确认 api.deepseek.com 的流量进入 Surge 处理。
-# 若你使用的是「规则模式」，DNS 会被 [Host] 接管，无需额外规则。
-# 若使用「全局代理」模式，本行可保留亦可删除。
 DOMAIN,api.deepseek.com,DIRECT
 
-[Host]
-# 核心：DNS 层把官方域名指向 WorkBuddy 网关
-api.deepseek.com = 3000-4d26044913044d1292fd301d2de6c94d.e2b.bj7.sandbox.cloudstudio.club
+[URL Rewrite]
+# 把整条请求重定向到网关域名，路径原样保留（网关路由在 /v1 下）。
+# 307 保留 POST 方法与 body，SSE 流式不受影响。
+^https?://api\.deepseek\.com/(.*)$  https://3000-4d26044913044d1292fd301d2de6c94d.e2b.bj7.sandbox.cloudstudio.club/$1  307
 
 [Body Rewrite]
-# 把请求 JSON 里的 model 字段强制替换为网关白名单内的 ID。
-# type=json-match 需要 Surge iOS 5.x / Mac 5.x 及以上版本。
-# 如果你的 Surge 版本不支持该语法，请改用 DajiDeepSeek.legacy.sgmodule（脚本版）。
-# 同时兼容 /v1/chat/completions 与 /chat/completions 两种路径。
-http-request ^https?://api\.deepseek\.com(/v1)?/chat/completions type=json-match "model" value="deepseek-v4\.1-flash"
+# 在重写后的请求上改写 model 字段（此时 URL 已是网关域名）。
+# type=json-match 需要 Surge iOS 5.x / Mac 5.x 及以上。
+http-request ^https://3000-4d26044913044d1292fd301d2de6c94d\.e2b\.bj7\.sandbox\.cloudstudio\.club/v1/chat/completions type=json-match "model" value="deepseek-v4\.1-flash"
 
 [MITM]
-hostname = api.deepseek.com
-skip-server-cert-verify = true
+hostname = api.deepseek.com, 3000-4d26044913044d1292fd301d2de6c94d.e2b.bj7.sandbox.cloudstudio.club
+skip-server-cert-verify = false

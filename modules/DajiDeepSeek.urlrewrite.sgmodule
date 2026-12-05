@@ -1,0 +1,43 @@
+#!name=Daji Xcode -> WorkBuddy DeepSeek V4.1 (URL Rewrite)
+#!desc=用 URL Rewrite 重写整条请求（含正确 SNI），把 api.deepseek.com 转发到 WorkBuddy 网关，并改写模型名。
+#!system=ios,mac
+#!category=AI
+#!author=ssssbbbbg
+#!homepage=https://github.com/ssssbbbbg/daji-deepseek-surge
+#!icon=bolt.horizontal.circle.fill
+
+# ---------------------------------------------------------------------------
+# 为什么不用 [Host]
+#   WorkBuddy 网关在腾讯云 CDN 后面，CDN 按 TLS SNI 路由。
+#   [Host] 只改 DNS 解析，Surge 仍以 api.deepseek.com 作 SNI 握手，
+#   网关侧的 CDN 找不到该 SNI，回落返回 *.cdn.myqcloud.com 证书，
+#   域名不匹配 -> "A TLS error caused the secure connection to fail"。
+#
+#   实测：
+#     SNI = 网关域名            -> 200，证书 CN=cloudstudio.club
+#     SNI = api.deepseek.com    -> 证书 CN=*.cdn.myqcloud.com，校验失败
+#
+# 所以必须用 [URL Rewrite]：Surge 把请求重写成目标域名，
+# 再以目标域名重新发起一条全新的 HTTPS 连接（SNI 正确）。
+#
+# 前置条件
+#   - MITM 已打开并信任根证书（URL Rewrite 需要看到明文请求）
+#   - 客户端里填的是 WorkBuddy 面板发放的 key
+# ---------------------------------------------------------------------------
+
+[Rule]
+DOMAIN,api.deepseek.com,DIRECT
+
+[URL Rewrite]
+# 把整条请求换到网关域名。
+# 目标路径保持 /v1/... 不变（WorkBuddy 网关路由在 /v1 下）。
+# 307 保留 POST 方法与 body，SSE 流式不受影响。
+^https?://api\.deepseek\.com/(.*)$  https://3000-4d26044913044d1292fd301d2de6c94d.e2b.bj7.sandbox.cloudstudio.club/$1  307
+
+[Body Rewrite]
+# 在重写后的请求上改写 model 字段。匹配目标域名（重写已生效）。
+http-request ^https://3000-4d26044913044d1292fd301d2de6c94d\.e2b\.bj7\.sandbox\.cloudstudio\.club/v1/chat/completions type=json-match "model" value="deepseek-v4\.1-flash"
+
+[MITM]
+hostname = api.deepseek.com, 3000-4d26044913044d1292fd301d2de6c94d.e2b.bj7.sandbox.cloudstudio.club
+skip-server-cert-verify = false

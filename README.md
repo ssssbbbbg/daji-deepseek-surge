@@ -1,6 +1,6 @@
 # Daji Xcode ↔ WorkBuddy DeepSeek V4.1 · Surge 模块
 
-把写死 `api.deepseek.com` 与 `deepseek-flash` 的客户端（Daji Xcode 等 iOS App），通过 Surge 重定向到 WorkBuddy 的 OpenAI 兼容网关，并把模型名改写为网关白名单内的 `deepseek-v4.1-flash`。
+把写死 `api.deepseek.com` 与 `deepseek-flash` 的客户端（Daji Xcode 等 iOS App），通过 Surge 转发到 WorkBuddy 的 OpenAI 兼容网关，并把模型名改写为网关白名单内的 `deepseek-v4.1-flash`。
 
 ## 问题是什么
 
@@ -15,14 +15,31 @@ Authorization: Bearer <key>
 两个写死点无法在 App 内修改：
 
 1. **域名** `api.deepseek.com` —— 直连超时（出口不可达）。
-2. **模型名** `deepseek-flash` —— WorkBuddy 网关白名单里没有这个 ID，直接返回 400：
+2. **模型名** `deepseek-flash` —— WorkBuddy 网关白名单里没有这个 ID，返回 400：
 
 ```
 API Key「未命名」的模型限制不允許 deepseek-flash。
 該 Key 目前允許：deepseek-v4-pro、deepseek-v4.1-flash、... step-5。
 ```
 
-所以必须在链路上做两件事：**接管域名** + **改写模型名**。
+所以必须在链路上做两件事：**转发域名** + **改写模型名**。
+
+## 关键：必须用 URL Rewrite，不能用 Host
+
+这是本仓库最容易踩的坑。WorkBuddy 网关位于腾讯云 CDN 之后，**CDN 依据 TLS SNI 选择后端站点**：
+
+| SNI | 返回证书 | 结果 |
+| --- | --- | --- |
+| `3000-....cloudstudio.club`（网关域名） | `CN=cloudstudio.club` | HTTP 200，正常 |
+| `api.deepseek.com`（官方域名） | `CN=*.cdn.myqcloud.com` | 证书域名不匹配，TLS 失败 |
+
+`[Host]` 只改变 DNS 解析结果，不改 SNI。Surge 仍以 `api.deepseek.com` 做 TLS 握手，网关 CDN 无法识别该 SNI，回落返回 CDN 通用证书，客户端因此报：
+
+```
+A TLS error caused the secure connection to fail.
+```
+
+`[URL Rewrite]` 会把整条请求替换成目标 URL，Surge 随即**以目标域名新建一条完整的 TLS 连接**，SNI 与证书都正确。因此主模块用 URL Rewrite，MITM 里也把两个域名都列出，且**不再需要 `skip-server-cert-verify`**。
 
 ## 网关与可用模型
 
@@ -30,52 +47,51 @@ API Key「未命名」的模型限制不允許 deepseek-flash。
 - 协议：OpenAI 兼容（`/v1/chat/completions`、`/v1/models`、SSE 流式、`tool_calls`）
 - 目标模型：`deepseek-v4.1-flash`（1M 上下文，128K 输出，推理模型，支持视觉与工具调用）
 
-模型列表可直接查：
+## 安装
 
-```bash
-curl -sS -H "Authorization: Bearer $KEY" \
-  "https://3000-4d26044913044d1292fd301d2de6c94d.e2b.bj7.sandbox.cloudstudio.club/v1/models"
+### 从 URL 安装（推荐）
+
+```
+https://cdn.jsdelivr.net/gh/ssssbbbbg/daji-deepseek-surge@main/modules/DajiDeepSeek.sgmodule
 ```
 
-## 安装方式
+旧版 Surge（不支持 `type=json-match`）：
 
-### 方式 A：图形化安装（推荐）
+```
+https://cdn.jsdelivr.net/gh/ssssbbbbg/daji-deepseek-surge@main/modules/DajiDeepSeek.legacy.sgmodule
+```
 
-1. 浏览器打开 `modules/DajiDeepSeek.sgmodule` 的 raw 地址，Surge 会提示导入。
-2. 或在 Surge → 模块 → 从 URL 安装，填入：
+GitHub 直连备用：
 
 ```
 https://raw.githubusercontent.com/ssssbbbbg/daji-deepseek-surge/main/modules/DajiDeepSeek.sgmodule
 ```
 
-### 方式 B：手动安装
+### MITM 前置（必做）
 
-把 `.sgmodule` 文件下载到 iOS 本地，用「文件」App 打开选择 Surge。
+1. Surge → 设置 → MITM → 安装证书描述文件
+2. iOS 设置 → 通用 → 关于本机 → 证书信任设置 → 信任 Surge 根证书
+3. Surge → 设置 → MITM → 打开 MITM 开关
+4. 确认 `hostname` 列表包含 `api.deepseek.com` 与网关域名（模块已写好）
 
-### 必须完成的 MITM 前置
-
-`.sgmodule` 里已经写了 `[MITM] hostname = api.deepseek.com`，但**证书需要你手动装**：
-
-1. Surge → 设置 → MITM → 生成/安装证书 → 安装描述文件
-2. iOS 设置 → 通用 → 关于本机 → 证书信任设置 → 打开 Surge 证书的信任
-3. Surge → 设置 → MITM → MITM 开关打开
-4. 确认 `hostname` 列表包含 `api.deepseek.com`
-
-Body Rewrite 与 Script 都工作在 HTTPS 明文层，MITM 不生效则模型名改不了。
+URL Rewrite 与 Body Rewrite 都在 HTTPS 明文层工作，MITM 没开到位就无效。
 
 ## 文件结构
 
 ```
 daji-deepseek-surge/
 ├── modules/
-│   ├── DajiDeepSeek.sgmodule          # 主模块，Body Rewrite（Surge 5.x+）
-│   └── DajiDeepSeek.legacy.sgmodule   # 脚本版，兼容旧版 Surge
+│   ├── DajiDeepSeek.sgmodule            # 主模块（URL Rewrite + Body Rewrite）
+│   ├── DajiDeepSeek.urlrewrite.sgmodule # 同主模块的独立说明版
+│   └── DajiDeepSeek.legacy.sgmodule     # 脚本版，兼容旧版 Surge
 ├── scripts/
-│   ├── daji-model-rewrite.js          # 请求侧模型名改写
-│   ├── daji-response-model-fix.js     # 响应侧模型名伪装（可选）
-│   └── verify.sh                      # 网关连通性验证脚本
+│   ├── daji-model-rewrite.js            # 请求侧模型名改写
+│   ├── daji-response-model-fix.js       # 响应侧模型名伪装（可选）
+│   └── verify.sh                        # 网关连通性验证
 ├── examples/
-│   └── request.har.json               # 脱敏的请求样例
+│   ├── request.har.json                 # 脱敏请求样例
+│   ├── daji-xcode-request.full.json     # 完整 body 结构
+│   └── model-map.json                   # 模型映射表
 └── README.md
 ```
 
@@ -85,33 +101,18 @@ daji-deepseek-surge/
 [Rule]
 DOMAIN,api.deepseek.com,DIRECT
 
-[Host]
-api.deepseek.com = 3000-4d26044913044d1292fd301d2de6c94d.e2b.bj7.sandbox.cloudstudio.club
+[URL Rewrite]
+^https?://api\.deepseek\.com/(.*)$  https://3000-4d26044913044d1292fd301d2de6c94d.e2b.bj7.sandbox.cloudstudio.club/$1  307
 
 [Body Rewrite]
-http-request ^https?://api\.deepseek\.com(/v1)?/chat/completions type=json-match "model" value="deepseek-v4\.1-flash"
+http-request ^https://3000-4d26044913044d1292fd301d2de6c94d\.e2b\.bj7\.sandbox\.cloudstudio\.club/v1/chat/completions type=json-match "model" value="deepseek-v4\.1-flash"
 
 [MITM]
-hostname = api.deepseek.com
-skip-server-cert-verify = true
+hostname = api.deepseek.com, 3000-4d26044913044d1292fd301d2de6c94d.e2b.bj7.sandbox.cloudstudio.club
+skip-server-cert-verify = false
 ```
 
-### 为什么需要 skip-server-cert-verify
-
-`[Host]` 把流量发往 WorkBuddy 域名，Surge 以 `api.deepseek.com` 作 SNI 握手，目标证书的域名与 SNI 不一致，会校验失败。该开关只影响 Surge 自身对这一条链路的校验，不影响其它站点。
-
 ## 验证
-
-装好模块后：
-
-1. 打开 Daji Xcode 发一条消息，应能正常流式回复。
-2. Surge → 请求日志（或 Tools → HTTP Capture）确认：
-   - 实际连接主机是 `3000-....cloudstudio.club`
-   - 请求体里 `"model":"deepseek-v4.1-flash"`
-3. 若仍报 `模型限制不允許 deepseek-flash`，说明 Body Rewrite 没命中，依次检查：
-   - MITM 是否真的开启
-   - 证书是否在系统层被信任
-   - Surge 版本是否支持 `type=json-match`（不支持就用 legacy 模块）
 
 命令行验证网关本身（不经过 Surge）：
 
@@ -119,21 +120,27 @@ skip-server-cert-verify = true
 KEY="你的key" ./scripts/verify.sh
 ```
 
-输出包含模型列表、非流式回复、流式前 3 包，能快速判断是网关问题还是模块问题。
+App 内验证，Surge 请求日志应显示：
 
-## 兼容性与注意事项
+- 请求 URL 已变成 `3000-....cloudstudio.club/v1/chat/completions`
+- 请求体 `"model":"deepseek-v4.1-flash"`
+- 响应 200 且流式输出
 
-`type=json-match` 在 Surge iOS 5.x / Mac 5.x 才有。旧版本请安装：
+## 故障排查
 
-```
-https://raw.githubusercontent.com/ssssbbbbg/daji-deepseek-surge/main/modules/DajiDeepSeek.legacy.sgmodule
-```
+| 现象 | 原因 | 处理 |
+| --- | --- | --- |
+| `A TLS error caused the secure connection to fail` | 用了 `[Host]`，SNI 错误 | 改用本模块的 `[URL Rewrite]` |
+| `模型限制不允許 deepseek-flash` | Body Rewrite 未命中 | 检查 MITM 是否开启、证书是否信任、Surge 版本是否支持 `json-match` |
+| 请求日志里没有该请求 | MITM 未接管该域名 | 把 `api.deepseek.com` 加入 MITM hostname |
+| 401 invalid api key | 填了 DeepSeek 官方 key | 换成 WorkBuddy 面板发放的 key |
+| 重定向后 method 变成 GET | 用了 301/302 | 必须用 307 |
 
-legacy 模块依赖 `requires-body=1` 与脚本 `daji-model-rewrite.js`，同样需要 MITM。
+## 兼容性
 
-若客户端会校验响应中的 `model` 字段，启用 `daji-response-model-fix.js` 把回包的 `deepseek-v4.1-flash` 改回 `deepseek-flash`。Daji Xcode 实测不校验，默认注释掉了，按需打开。
+`type=json-match` 需要 Surge iOS 5.x / Mac 5.x。旧版本请装 `DajiDeepSeek.legacy.sgmodule`，它用 `daji-model-rewrite.js` 脚本完成同样的改写。
 
-`thinking` 字段：WorkBuddy 的 `deepseek-v4.1-flash` 支持该模型原生推理（`always_reasoning: true`），客户端传 `{"type":"disabled"}` 目前不影响请求成功。若后续网关收紧参数校验，把 `daji-model-rewrite.js` 里的 `STRIP_THINKING` 设为 `true`。
+若客户端会校验响应中的 `model` 字段，启用 `daji-response-model-fix.js` 把回包的 `deepseek-v4.1-flash` 改回 `deepseek-flash`。Daji Xcode 实测不校验。
 
 ## 许可
 
